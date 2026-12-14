@@ -1,5 +1,33 @@
 # Changelog
 
+## 3.6.0b2
+
+- Remove the Bashio and s6-overlay startup deprecation warnings. The same 14 services are registered in the current s6 user bundle.
+- Connect directly to the bundled and native Home Assistant MCP servers without first trying an incompatible shared connection. This avoids a second initialization and the `mcp pool ignored` warning for these servers.
+- Add `opencode diagnostics backup` and `opencode diagnostics quota` in the app terminal. These read-only reports help investigate [backup timeouts](https://github.com/magnusoverli/opencode/issues/236) and [free-message limits](https://github.com/magnusoverli/opencode/issues/248) without sharing account identifiers or file names. Both issues remain open.
+- Explain HAB's `supervisor/api` requests and OpenChamber's optional bridge check in the [troubleshooting notes](https://github.com/magnusoverli/opencode/blob/beta-v3.6.0b2/ha_opencode_beta/DOCS.md#beta-diagnostics).
+
+Existing beta users can update in place. OpenCode and its plugin stay at **2.5.1**, OpenChamber at **2.10.0**, and HAB at **1.12.1**.
+
+## 3.6.0b1
+
+- Update OpenCode and its plugin to **2.5.1** and OpenChamber to **2.10.0**. Existing 3.6.0b0 installations can upgrade in place. HAB stays at 1.12.1.
+- Keep Machines and cross-machine file access disabled. You can still pair clients with the Home Assistant add-on.
+- Fix a race where a slow session list could reopen a missing workspace after you selected a valid directory. The original conversation keeps its history and directory.
+
+## 3.6.0b0
+
+The first 3.6 beta builds on 3.5.5b2. Existing beta users can update in place. OpenCode stays at 2.4.1 and OpenChamber at 2.8.0.
+
+- **HAB 1.12.1** saves editor-managed scripts once and leaves the reload to Home Assistant. If you see `Script saved, activation unverified.`, the save succeeded. Check activation before taking further action ([#256](https://github.com/magnusoverli/opencode/issues/256)).
+- Use app ingress and select an ESPHome Builder through HAB with a configured Home Assistant access token. Find disabled entities, preview automatic entity IDs and check what removing an integration would affect.
+- **Assist** waits for the backend to be ready after idle without replaying a request. The optional companion reports more detail when a request fails. Thanks to @Jeffakamax for the readiness work ([#250](https://github.com/magnusoverli/opencode/issues/250)).
+- OpenChamber now distinguishes an expired Home Assistant ingress session from a direct login and offers a way back into Home Assistant ([#249](https://github.com/magnusoverli/opencode/issues/249)).
+- Retry temporary context read failures. Missing optional files are skipped silently. If a generated briefing or decision digest remains unreadable, OpenCode warns and skips it. If existing standing instructions remain unreadable, OpenCode stops the request with a diagnostic ([#244](https://github.com/magnusoverli/opencode/issues/244)).
+- Inspect an app's declared port mappings and host networking with `supervisor_app_inspect`. These settings can help investigate conflicts but do not identify live listeners ([#242](https://github.com/magnusoverli/opencode/issues/242)).
+- Keep new `uv` Python installations and executable links outside protected OpenCode state. See the recovery instructions in the documentation if existing links already block startup ([#207](https://github.com/magnusoverli/opencode/issues/207)).
+- Refresh production dependencies and document safe-write archive recovery, remote Ollama setup, project continuity and managed MCP servers.
+
 ## 3.5.5b2
 
 - Keep the CLI usable after restoring a new backup. Supervisor 2026.11.0 restores the CLI's generated log directory as root-owned; OpenCode Beta now leaves that directory out so the CLI recreates it under its own account. Client preferences, sessions and installed speech models remain in the backup ([#236](https://github.com/magnusoverli/opencode/issues/236)).

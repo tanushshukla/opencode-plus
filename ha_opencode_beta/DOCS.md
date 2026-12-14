@@ -6,8 +6,10 @@ This is the **beta channel** for the OpenCode add-on. It contains experimental f
 
 If an update backup fails at `finishing_file`, the failure is while Supervisor closes the archive on its destination. Check free space and the **default backup storage** used by Supervisor for updates. If it is a network mount, try a local default with enough free space, keeping backup enabled, and keep a separate off-host copy. Preserving installed models means the archive can still be large. The first update **to** this version uses the previously installed version's backup policy.
 
-Beta **3.5.5b0** starts from [stable **3.5.4**](https://github.com/magnusoverli/opencode/releases/tag/v3.5.4).
-It retains [multiple reverse-proxy addresses](#multiple-reverse-proxy-addresses) for the API and OpenChamber. Updating from **3.5.4b3** requires no configuration changes.
+Beta **3.6.0b0** builds on **3.5.5b2** with HAB 1.12.1, single-save script editing,
+Assist startup checks and ingress session recovery. Existing beta users can update
+in place. It retains [multiple reverse-proxy addresses](#multiple-reverse-proxy-addresses)
+for the API and OpenChamber.
 Beta **3.5.3b1** improved terminal reconnection, OpenChamber asset caching,
 access to migrated conversations, and reporting when pinned decision notes do
 not fit. It retains [direct desktop HTTP](#direct-desktop-http-no-proxy) and
@@ -15,7 +17,8 @@ HTTPS without a reverse proxy. LAN access is off by default.
 
 Beta **3.5.4b2** fixes a V1 history migration that could stop with `message_projection_mismatch (fields: data.text)` when OpenCode generated a notice about a legacy `todowrite` call ([#230](https://github.com/magnusoverli/opencode/issues/230)). Keep the original history intact; the corrected validator checks it on startup.
 
-This beta pins OpenCode `2.4.1`, OpenChamber `2.8.0`, and HAB `1.10.0`, retaining
+This beta pins OpenCode `2.5.1`, OpenChamber `2.10.0`, and HAB `1.12.1`. The
+add-on disables OpenChamber Machines and cross-machine file transfers. It retains
 stable's desktop/mobile workspace recovery and live PPQ
 private-model discovery. It now includes stable 3.5.0's Zigporter compatibility,
 HAB registry-cache and project-upgrade fixes. Beta keeps its own app identity and persistent storage; installing
@@ -25,7 +28,7 @@ is tracked in [#45](https://github.com/magnusoverli/opencode/issues/45).
 
 Agent guidance covers all 48 HAB command families, including which operations use the add-on's guarded tools.
 OpenChamber uses immutable commit
-`30c70496a5ca0105e04e60a783964576973edc8f`, built with Bun `1.4.5` and the reviewed
+`1232eeb7bb6fdd94586e4e48bf7f669e33e10e0e`, built with Bun `1.4.5` and the reviewed
 security lock. The app retains its Ingress asset/API/terminal-WebAssembly and
 private-backend adaptations, rebases the editor/mobile recovery patches, and uses
 upstream's Git 4 environment policy and streaming-proxy fix.
@@ -447,7 +450,21 @@ Four files decide what OpenCode knows about your installation before you type an
 
 **Your own instructions.** Create `/config/AGENTS.local.md` for standing preferences — "all Zigbee goes through Zigbee2MQTT", "new config goes in `packages/`", "always show me the diff first". A commented example lands at `/config/AGENTS.local.md.example` on first install. Add-on updates never overwrite it, `AGENTS.md` still wins on conflict, and deleting the file turns it off.
 
+The context reader retries short-lived filesystem errors. It silently skips
+missing optional files. If an existing `AGENTS.local.md` still cannot be read, the request
+stops with the path and a reason code rather than running without your rules.
+Check that it is a readable regular file, not a link, at most 32 KiB. If a generated
+briefing or decision digest exists but cannot be read, OpenCode warns and skips it.
+
 Older releases maintained additional AGENTS copies. Beta now uses the packaged global source and preserves edited legacy files for review. Custom rules belong in `AGENTS.local.md`; the app never overwrites that file.
+
+For long dashboard projects, keep a short project checkpoint: the last verified
+revision, what must stay identical, one next change and the visible acceptance
+checks. Refer to it by path after compaction or a model switch. A summary may
+omit details. For example, when adding cards 11–14, compare cards 1–10 against
+the baseline and verify the new entity bindings in the rendered dashboard.
+Ask for separate **configuration checked** and **UI verified** results; if no
+browser or screenshot is available, the second result is **not verified**.
 
 **Install briefing** (option, default on). Regenerated at every start: Home Assistant version and installation type, how your configuration is split up (including whether `automations.yaml` is UI-managed), your areas and floors by name, entity counts per domain, integrations and device stacks, and your custom components. It is rebuilt rather than appended to and capped at roughly 500 tokens, so it cannot grow. It is produced by the add-on, not the AI, and never contains `secrets.yaml` values, tokens, or your coordinates.
 
@@ -1031,14 +1048,34 @@ file before a whole-config dashboard write; never reconstruct from the preview.
 Files older than 24 hours are pruned on subsequent exports, and container restart
 clears them.
 
-The beta bundles **hab 1.7.1**, pinned to source
-`41edb473ebf2eab1502c3f3075a3b0c91ec0eff7`. Its `hab_run` tool accepts literal
+The beta bundles **HAB 1.12.1**, pinned to source
+`822acf9f8fedbc6bd00957132feabfb1988d24a1`. Its `hab_run` tool accepts literal
 `args` arrays as well as legacy `command` strings. It returns compact command
 schemas and guide indexes on demand, defaults to JSON and preserves large
 results up to a 16 MiB process-output bound. The default deadline is 60 seconds
 (configurable to 120); a timeout or output-limit failure does not prove a
 mutation failed to apply. Use read-back verification before retrying. Dedicated
 ESPHome tools handle long-running firmware work.
+
+For editor-managed scripts, HAB saves once, lets Home Assistant reload the
+scripts and checks the loaded configuration for up to five seconds. The warning
+`Script saved, activation unverified.` means the save succeeded but HAB could
+not confirm activation. Read back the stored script and check the loaded
+configuration separately. Do not repeat the save or reload based on that warning.
+
+With the Full profile, try asking:
+
+| Request | What the agent checks |
+| --- | --- |
+| “Why is this sensor missing?” | Registry data even without live state, including who disabled it. |
+| “What would removing this integration affect?” | A live deletion preview covering entities, devices and dependent integrations. An undetermined impact is reported as unknown. |
+| “Preview making this switch use its device's name and area.” | Main-entity metadata on Core 2026.11+. Automatic ID changes are separate from display names and do not rewrite references. Core 2026.12+ can preview both changes together. |
+| “Check this app's API status through ingress.” | The app's documented HTTP or bounded WebSocket API, using its installed slug. |
+| “Diagnose kitchen.yaml on the dev ESPHome Builder.” | Explicit app selection and Device Builder DNS, mDNS and ping results. |
+
+Live app ingress and HAB ESPHome commands need the long-lived access token in
+the add-on settings. Standalone HAB named logins are not used by the gateway.
+Device Builder jobs can outlive CLI timeouts. Check job status before resubmitting.
 
 Large artifacts retain the CLI envelope; extract the successful result's `data`
 for a dashboard save. A CLI `--plan` can be a static preview, so inspect current
@@ -1482,6 +1519,17 @@ and type diagnostic, not database contents. Neither error has a universal safe
 repair. Do not downgrade against upgraded data; rollback requires restoring a
 compatible pre-upgrade backup.
 
+For #207 after `uv python install`, the managed server now places Python
+installations and executable links under `/data/v2/uv/`. This prevents new
+links in the active generation but does not move existing files. If startup
+is already blocked, back up the app and stop it before offline recovery.
+Have an administrator verify the generation named by `/data/v2/current` and
+quarantine only confirmed uv artifacts outside `generations/` and `work/`:
+the `bin/python3.x` link itself (not its target) and, if implicated, the
+`data/uv/python/` installation tree, which can contain more links. Preserve
+the original paths for rollback. Restart and verify sessions and credentials.
+If ownership or origin is unclear, share the bounded diagnostic before moving anything.
+
 The #195 compaction migration fix is already included. Retry the same app with
 preserved source history; do not delete compaction messages or summaries.
 
@@ -1543,9 +1591,10 @@ configuration: do not paste, commit or expose them. They are not the old reusabl
 `<file>.bak` recovery point. Cooperating writers share a filesystem lock across
 validation and recovery. External editors are not covered by an atomic CAS;
 observable conflicts are rejected, including external edits during validation.
-Recovery storage stops accepting writes at 256 entries or 256 MiB rather than
-silently deleting old recovery points. Review and securely archive obsolete
-completed transactions locally before an approved cleanup.
+The writer checks the existing inventory before each write. At 256 entries
+it refuses another transaction. A write starting at 255 can add both a journal
+and a backup, leaving 257. The 256 MiB limit also reserves space for the next
+backup and 16 KiB for its journal. A successful preview does not check capacity.
 
 Read transaction outcomes explicitly: `saved`, `restored`, `conflict`, `busy`,
 `rejected` or `recovery_required`. Only `restored` means the original state was
@@ -1554,10 +1603,77 @@ restored and verified. An interrupted or uncertain transaction retains
 automated writes, preserve the journal/recovery copy and inspect the affected
 file before an approved manual repair. Never delete the lock merely to retry.
 
+#### Archive completed safe writes
+
+If `backup_or_journal_failed` coincides with a full inventory, an administrator
+can make space without discarding history. That error alone does not prove the
+inventory is full.
+
+1. Back up the Home Assistant configuration, including the hidden recovery
+   directory. Stop both OpenCode apps if installed and pause other writers.
+   Use trusted local administrator access to the shared configuration directory
+   (`/homeassistant` inside the app, often `/config` in other tools).
+2. Stop if `.opencode-safe-write.lock` exists. Inspect the recovery directory
+   locally. Expect a private `0700` directory and regular `0600` files owned by
+   the writer, with no links. Each `<id>.json` should be a `ha-safe-write/v1`
+   journal with status `saved` or `restored`. If anything is pending, unknown,
+   unmatched or inconsistent, preserve it and investigate before proceeding.
+3. Keep the most recent recovery point for each file. Select older completed
+   transactions. Match each journal's `backup` to the same ID's `.bak` file
+   and verify its SHA-256 equals `before`. A creation with `before: "missing"`
+   and `backup: null` has only a journal.
+4. Archive selected transactions together in a private location outside the
+   configuration tree. Preserve names and permissions, verify the copies, then
+   remove only the verified originals with approval. Leave the recovery directory
+   itself in place. Leave room for two new entries and the next backup.
+5. Restart, preview again and review the new revisions before approving a write.
+   Check the returned status and validation. If refused again, inspect the cause
+   rather than clearing more history automatically.
+
+### Beta diagnostics
+
+From **3.6.0b2**, run these commands in the app's root terminal. Each prints
+one JSON report with UTC time, the channel and version recorded at startup,
+and the managed server's status and verified version when reachable.
+
+- `opencode diagnostics backup` reports the apparent size of `/data` before
+  exclusions and compression, and space available on that filesystem, in bytes.
+  This is **not** the backup archive size or free space at the backup destination.
+  The scan reads metadata only, skips symlink targets and other filesystems,
+  and stops after 15 seconds. `null` means unknown. For `finishing_file` errors,
+  include the Supervisor version, default destination type (local or network)
+  and approximate size of a comparable successful backup. Report the first
+  startup error after a restore separately from any subsequent 8099 errors.
+- `opencode diagnostics quota` asks the running server for its usage limits.
+  It reports whether OpenCode returned data, whether Go information is present
+  and how many budgets were returned. `not_reported` means the server returned
+  no data; `unavailable` means the check failed. OpenCode 2.5.1 doesn't expose
+  a daily free-message meter here. Missing Go data or zero budgets says nothing
+  about remaining free messages. Compare UTC against the host and test the
+  same explicit model, runtime version, sign-in method, workspace and network
+  at about the same time. Share only the report, model and outcome, not raw
+  API responses, credentials or account details.
+
+**Blocked `supervisor/api` WebSocket messages.** In HAB 1.12.1, a single
+`capability probe` can make five such requests through Supervisor's Core
+proxy: one for Supervisor information and four for ESPHome variants. Ordinary
+HAB app lookups can also use this restricted command. Match timestamps to
+the triggering command. Use `get_supervisor_health`, `supervisor_app_inspect`
+or `get_backup_posture` for the corresponding checks. App ingress and ESPHome
+use the separate configured Home Assistant access token. A blocked request
+doesn't justify broadening access or retrying a write.
+
+**OpenChamber `POST /api/rpc/openchamber/prove` returns 400.** OpenChamber
+checks for its optional bridge on an externally managed OpenCode server.
+`rpc.unavailable` with no `openchamber` plugin listed is expected with the
+default add-on plugins. The bridge is separate from Home Assistant MCP and
+client pairing. A 400 alone doesn't identify the cause. If a feature fails,
+record the time, action and error type without sharing request bodies.
+
 ### Read-only HAB and Supervisor app operations
 
 The full profile offers `hab_run_read_only` separately from `hab_run`. Its
-reviewed HAB 1.8.0 commands are `dashboard list`, `dashboard get <url_path>`,
+reviewed commands are `dashboard list`, `dashboard get <url_path>`,
 `helper list [type]` and `helper types`. List flags are limited to `--brief`,
 `--count` and `--limit 1..5000`. Pass literal `args`; unreviewed commands, aliases,
 global overrides, exports and writes are denied before execution. A command's
@@ -1571,9 +1687,18 @@ managed read-only agent. Application remains full-profile only:
 
 | Tool | Behavior |
 | --- | --- |
-| `supervisor_app_inspect` | Returns display name (slug fallback), state, opaque revision and redacted options. `option_states` distinguishes visible, withheld and unset fields. |
+| `supervisor_app_inspect` | Returns display name (slug fallback), state, opaque revision, `declared_network` and redacted options. `option_states` distinguishes visible, withheld and unset fields. |
 | `supervisor_app_preview` | Validates a revision-bound object merge and returns a field-level before/after `diff` inside the bound `review`. Lifecycle previews describe current and expected state. Creates an expiring in-memory plan, without saving options or changing lifecycle. |
 | `supervisor_app_apply` | Requires an apply-capable agent, full profile, native permission approval, and the exact preview ID and review object. Rechecks the source and verifies readback. |
+
+For an **address already in use** error, inspect each suspected app and compare
+`declared_network.mappings` by `host_port` and `protocol`, not `container_port`.
+A null host port is unpublished. Null `mappings` means unavailable; an empty
+list with `complete: true` means no declared mappings. `complete: false` also
+flags malformed entries or the 64-entry limit. `host_network: true` means the
+app can listen directly on the host. A declaration does not prove a listener
+is running. Dynamic bindings such as Tailscale services may only be visible
+in that app's own configuration. Check the app logs before assigning a cause.
 
 Only `log_level` strings whose Supervisor select schema contains exclusively
 standard log levels are visible. Free-form strings (including `ignore_pattern`),
@@ -1697,6 +1822,35 @@ Only documented built-in provider packages are accepted; external packages and
 `{file:...}` substitutions are rejected. An explicit `{env:...}` reference must
 resolve to a configured, nonempty supported key. Provider `env` declarations
 without keys produce a warning so native account sign-in remains possible.
+
+#### Remote Ollama inference
+
+To run inference on another machine while keeping the add-on's Home Assistant
+tools, use a distinct custom provider ID rather than selecting the built-in
+local model. In **Custom OpenCode configuration**, use plain URLs (no Markdown
+links). For a trusted LAN endpoint that does not require authentication:
+
+```json
+{
+  "model": "lan-ollama/qwen",
+  "providers": {
+    "lan-ollama": {
+      "name": "LAN Ollama",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://ollama.example.test:11434/v1", "apiKey": "ollama" },
+      "models": { "qwen": { "modelID": "qwen2.5:7b", "name": "Qwen LAN" } }
+    }
+  }
+}
+```
+
+Replace the host and model tag with values reachable from the **app**. The
+`ollama` string is a placeholder, not a credential. For authenticated servers
+use HTTPS and the environment-variable example above. Save and restart, then
+select **Qwen LAN** in `/models` in a new session. Check the remote server
+received `/v1/chat/completions`. A local `llama-server` startup error is a reason
+to check the selected provider and model, not to install a binary on Home Assistant.
+This moves inference only; the add-on still runs its own managed OpenCode backend.
 
 Backend environment forwarding currently supports uppercase, non-reserved
 `*_API_KEY` variables only. HA, Supervisor, PPQ and managed-policy names are
@@ -1824,6 +1978,17 @@ from `opencode_config` so MCP registration and tool permissions remain explicitl
 configured; it does not enable third-party plugins. The
 option accepts a JSON object with `servers` and optional ordered `permissions`.
 External tools default to `ask`; later permission entries override that default.
+
+Add the server in the Home Assistant app's **Configuration** page, not in the
+OpenChamber server editor. For a server that needs no credentials, replace
+the example URL below, save, restart the app and check `/mcps` in the terminal:
+
+```json
+{"servers":{"example":{"type":"remote","url":"https://mcp.example.test/mcp"}}}
+```
+
+The managed adapter does not support interactive OAuth for external servers.
+For a bearer token use the secret-file example below.
 
 During a 2.x upgrade, compatible legacy `mcp` and `permission` fields in the
 add-on's `opencode_config` option are read automatically. Project-level files
