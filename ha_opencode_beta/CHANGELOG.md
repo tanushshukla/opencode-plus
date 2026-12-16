@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.6.1b0
+
+- **OpenCode Assist:** select up to 512 HA tools across APIs, including large catalogs such as Spook ([#258](https://github.com/magnusoverli/opencode/issues/258)). Above 128 tools, the model searches the selected catalog and gets matching functions on demand. HA still executes each call with the original caller's permissions. The 512 KiB request limit still applies.
+- Support long exposed script names and larger Device control prompts. Companion **0.1.0b9** reports validation errors without logging conversation content. Tested with Home Assistant 2026.12.2.
+
+Update OpenCode Beta in place. If you use Assist, **restart Home Assistant Core** after the companion updates and start a new conversation. Only one channel can manage the shared companion.
+
 ## 3.6.0b2
 
 - Remove the Bashio and s6-overlay startup deprecation warnings. The same 14 services are registered in the current s6 user bundle.

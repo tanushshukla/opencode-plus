@@ -1,4 +1,46 @@
 import { randomUUID } from "node:crypto";
+import { DIRECT_TOOL_LIMIT, MAX_REQUEST_BYTES, MAX_TOOL_NAME, validToolName } from "./assist-rpc.js";
+
+// Large catalogs still use native, schema-checked HA tools. Search changes only
+// which definitions are visible on the next model step, never executes a tool.
+function catalogSearch(tools, alias, visible) {
+  const catalog = tools.map(tool => ({
+    name: tool.name, key: tool.name.toLowerCase(), description: tool.description.toLowerCase(),
+  }));
+  return {
+    description: "Search the selected Home Assistant tools by keywords or exact name. Use * to browse. " +
+      "Matching functions become available on the next step. Search does not run them.",
+    input: { type: "object", properties: {
+      query: { type: "string", minLength: 1, maxLength: MAX_TOOL_NAME },
+      offset: { type: "integer", minimum: 0, maximum: tools.length - 1 },
+    }, required: ["query"], additionalProperties: false },
+    execute({ query, offset = 0 }) {
+      const text = query.trim().toLowerCase();
+      const words = [...new Set(text.split(/[\s_-]+/).filter(Boolean))].slice(0, 16);
+      const matches = [];
+      for (const tool of catalog) {
+        if (tool.key === text) {
+          matches.push({ name: tool.name, score: Infinity });
+          continue;
+        }
+        if (text !== "*" && (!words.length || !words.every(word => tool.key.includes(word) || tool.description.includes(word)))) continue;
+        const score = words.filter(word => tool.key.includes(word)).length;
+        matches.push({ name: tool.name, score });
+      }
+      matches.sort((a, b) => b.score - a.score);
+      const page = matches.slice(offset, offset + 8).map(({ name }) => {
+        const fn = alias(name);
+        visible.delete(fn);
+        visible.add(fn);
+        return { name, function: fn };
+      });
+      // Keep recent matches available across successive or parallel searches.
+      while (visible.size > 32) visible.delete(visible.values().next().value);
+      const next = offset + page.length;
+      return { tools: page, total: matches.length, nextOffset: next < matches.length ? next : null };
+    },
+  };
+}
 
 // Private plugin adapter. Only an authenticated, scoped facade may expose it to
 // HA. HA executes its own tools using the original LLMContext; this runtime has
@@ -38,7 +80,8 @@ export async function createAssistRuntime(ctx) {
     if (seed < 0) throw new Error("Assist context boundary is missing");
     event.system = [{ type: "text", text: request.system }];
     event.messages = [...structuredClone(request.messages), ...event.messages.slice(seed + 1)];
-    event.tools = Object.fromEntries(Object.entries(event.tools).filter(([name]) => request.names.has(name)));
+    event.tools = Object.fromEntries(Object.entries(event.tools).filter(([name]) =>
+      name === request.search || (request.visible ?? request.names).has(name)));
   }));
   subscriptions.push(await ctx.session.hook("title", (event) => {
     if (sessions.has(event.sessionID)) event.result = "Home Assistant request";
@@ -87,7 +130,7 @@ export async function createAssistRuntime(ctx) {
   return {
     async prepare(input) {
       if (!eventStreamHealthy) throw new Error("Assist event stream unavailable");
-      if (input.tools.some(({ name }) => !/^[A-Za-z0-9_-]{1,64}$/.test(name))) throw new Error("Invalid HA tool name");
+      if (input.tools.some(({ name }) => !validToolName(name))) throw new Error("Invalid HA tool name");
       if (new Set(input.tools.map(({ name }) => name)).size !== input.tools.length) throw new Error("Duplicate HA tool name");
       for (const message of input.messages) {
         if (!["user", "assistant", "tool"].includes(message.role) || !Array.isArray(message.content)) throw new Error("Invalid HA history");
@@ -95,7 +138,7 @@ export async function createAssistRuntime(ctx) {
           if (!["text", "tool-call", "tool-result"].includes(part.type)) throw new Error("Unsupported HA content");
           if (part.type === "text" && typeof part.text !== "string") throw new Error("Invalid HA text");
           if (part.type !== "text") {
-            if (typeof part.id !== "string" || part.id.length > 128 || typeof part.name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(part.name)) throw new Error("Invalid HA tool history");
+            if (typeof part.id !== "string" || part.id.length > 128 || !validToolName(part.name)) throw new Error("Invalid HA tool history");
             if (part.type === "tool-call" && (message.role !== "assistant" || !part.input || typeof part.input !== "object" || Array.isArray(part.input))) throw new Error("Invalid HA tool call");
             if (part.type === "tool-result" && (message.role !== "tool" || !["text", "json", "error"].includes(part.result?.type) || Object.keys(part.result).some((key) => !["type", "value"].includes(key)))) throw new Error("Invalid HA tool result");
           }
@@ -103,25 +146,56 @@ export async function createAssistRuntime(ctx) {
         }
       }
       if (requests.size >= 8 || sessions.has(input.sessionID)) throw new Error("Assist request limit reached");
-      if (Buffer.byteLength(JSON.stringify(input)) > 524288) throw new Error("Assist request is too large");
+      if (Buffer.byteLength(JSON.stringify(input)) > MAX_REQUEST_BYTES) throw new Error("Assist request is too large");
       const id = randomUUID();
       const request = { id, ...input, events: [], eventBytes: 0, pending: new Map(), names: new Set(), closed: false, calls: 0 };
-      const names = new Map(input.tools.map((tool, index) => [tool.name, `ha_${id.replaceAll("-", "")}_${index}`]));
+      const names = new Map();
+      function alias(name) {
+        if (!names.has(name)) names.set(name, `ha_${id.replaceAll("-", "")}_${names.size}`);
+        return names.get(name);
+      }
+      if (input.tools.length > DIRECT_TOOL_LIMIT) {
+        request.visible = new Set();
+        request.search = alias(""); // Empty names cannot come from HA.
+        request.names.add(request.search);
+        request.system += `\n\nUse ${request.search} to find Home Assistant tools before calling them. ` +
+          "Search by name or keywords. Use the returned functions with their supplied schemas.";
+      }
+      for (const tool of input.tools) request.names.add(alias(tool.name));
+      function checkCall(context) {
+        if (request.closed || context.sessionID !== request.sessionID) throw new Error("Assist tool scope mismatch");
+        if (++request.calls > 32) throw new Error("Assist tool call limit reached");
+        context.signal.throwIfAborted();
+      }
+      // Historical calls may refer to tools no longer selected. Give them
+      // consistent short aliases, but only register tools from input.tools.
       request.messages = input.messages.map((message) => ({ role: message.role, content: message.content.map((part) => (
-        part.type === "text" ? { type: "text", text: part.text } : { ...part, name: names.get(part.name) ?? part.name }
+        part.type === "text" ? { type: "text", text: part.text } : { ...part, name: alias(part.name) }
       )) }));
       requests.set(id, request);
       sessions.set(input.sessionID, request);
       try {
+        const search = request.search && catalogSearch(input.tools, alias, request.visible);
         request.registration = await ctx.tool.transform((editor) => {
+          if (request.search) {
+            editor.add({ name: request.search, description: search.description, input: search.input,
+              options: { codemode: false }, execute: async (args, context) => {
+                checkCall(context);
+                const result = search.execute(args);
+                // Rebuild the transform before the next step. Registering every
+                // schema up front triggers compaction before the context hook.
+                if (result.tools.length) await ctx.tool.reload();
+                return { content: JSON.stringify(result) };
+              },
+            });
+          }
           input.tools.forEach((tool) => {
-            const name = names.get(tool.name);
-            request.names.add(name);
+            const name = alias(tool.name);
+            if (request.visible && !request.visible.has(name)) return;
             editor.add({ name, description: `${tool.name}: ${tool.description}`, input: tool.parameters, options: { codemode: false },
               execute: async (args, context) => {
-                if (request.closed || context.sessionID !== request.sessionID) throw new Error("Assist tool scope mismatch");
-                if (++request.calls > 32) throw new Error("Assist tool call limit reached");
-                context.signal.throwIfAborted();
+                checkCall(context);
+                if (request.visible && !request.visible.has(name)) throw new Error("Search for this Assist tool before calling it");
                 const result = await new Promise((resolve, reject) => {
                   const abort = () => { request.pending.delete(context.id); reject(new Error("Assist tool cancelled")); };
                   context.signal.addEventListener("abort", abort, { once: true });
